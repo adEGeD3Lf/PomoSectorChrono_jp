@@ -2,7 +2,7 @@
 
 # SectorTimerClock User Manual
 
-**Version: 1.26**
+**Version: 1.27**
 
 ---
 
@@ -32,11 +32,23 @@ Right-clicking the clock opens a context menu.
 |------|-------------|
 | Stop Timer | Resets the running timer |
 | Timer Settings | Opens the timer settings dialog |
+| Current Timer | Shows the type and value of the running timer (and step progress for a sequence) |
 | Favorites | Instantly starts a registered timer or sequence |
 | Toggle Date Position | Switches the date display between top and bottom |
 | Language | Switches the display language between 日本語 and English |
 | Settings | Opens the detailed settings dialog |
 | Quit | Exits the application |
+
+---
+
+## Current Timer
+
+Selecting "Current Timer" from the right-click menu opens a dialog showing the details of the currently running timer.
+
+- Shows the type (Time / Duration / Sequence) and its value, updated in real time.
+- While a sequence is running, it also shows the sequence name, "Step N / total", the current step, and a list of all steps with the current one highlighted.
+- Selecting any step in the list and clicking "Start Sequence From Here" immediately resumes from that step with no confirmation prompt (the current progress is discarded).
+- If no timer is running, it shows "No timer is running".
 
 ---
 
@@ -236,5 +248,5 @@ Simply delete the folder you extracted the files to. No registry entries or file
 
 ---
 
-*SectorTimerClock V1.26*
+*SectorTimerClock V1.27*
 *https://github.com/adEGeD3Lf/SectorTimerClock/releases*
