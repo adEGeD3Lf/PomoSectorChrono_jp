@@ -8,9 +8,10 @@ from PySide6.QtWidgets import (QApplication, QWidget, QMenu, QColorDialog, QFont
                              QDialog, QVBoxLayout, QHBoxLayout, QLabel, QSlider,
                              QPushButton, QCheckBox, QGroupBox, QScrollArea, QFrame,
                              QComboBox, QListWidget, QListWidgetItem, QMessageBox,
-                             QSpinBox, QDoubleSpinBox, QSizePolicy)
+                             QSpinBox, QDoubleSpinBox, QSizePolicy, QLineEdit,
+                             QButtonGroup, QAbstractItemView)
 from PySide6.QtCore import QTimer, Qt, QPoint, QRectF
-from PySide6.QtGui import QPainter, QColor, QPolygon, QFont, QPen
+from PySide6.QtGui import QPainter, QColor, QPolygon, QFont, QPen, QBrush
 
 if getattr(sys, 'frozen', False):
     BASE_DIR = os.path.dirname(sys.executable)
@@ -93,7 +94,7 @@ LANG = {
         "cur_timer_none": "動作中のタイマーはありません",
         "cur_timer_finished": "終了しました",
         "cur_timer_step_label": "ステップ",
-        "cur_timer_steps_label": "ステップ一覧（現在位置をハイライト）",
+        "cur_timer_steps_label": "ステップ一覧（選択中の項目をクリック→編集／ダブルクリック→ここから開始）",
         "orphan_seq_msg": "保存されていないシーケンスがお気に入りに登録されていたので、お気に入りから削除しました。",
         "seq_interrupt_msg": "シーケンスタイマーが実行中です。中断しますか？",
         "seq_interrupt_ok": "中断する",
@@ -212,7 +213,7 @@ LANG = {
         "cur_timer_none": "No timer is running",
         "cur_timer_finished": "Finished",
         "cur_timer_step_label": "Step",
-        "cur_timer_steps_label": "Steps (current step highlighted)",
+        "cur_timer_steps_label": "Steps (click selected item: edit / double-click: start from here)",
         "orphan_seq_msg": "Some favorites referenced sequences that no longer exist and have been removed from Favorites.",
         "seq_interrupt_msg": "A sequence timer is running. Do you want to interrupt it?",
         "seq_interrupt_ok": "Interrupt",
@@ -365,6 +366,47 @@ def smart_move(dialog, parent_widget):
     x = max(screen.left(), min(pw.right() + 10, screen.right() - dw))
     y = max(screen.top(), min(pw.top(), screen.bottom() - dh))
     dialog.move(x, y)
+
+
+# ============================================================
+# ステップ（シーケンスの1項目）の共通処理
+# ============================================================
+def format_step_label(T, step):
+    """step dict → '[種別] HH:MM:SS'"""
+    key = "seq_type_duration" if step["type"] == "duration" else "seq_type_time"
+    return f"[{T[key]}] {step['value']}"
+
+
+def normalize_step_input(text):
+    """ステップ追加入力欄の文字列を HH:MM:SS に整える（2要素は分:秒、1要素は分）"""
+    text = text.strip().translate(str.maketrans('０１２３４５６７８９：', '0123456789:'))
+    parts = re.findall(r'\d+', text)
+    h, m, s = 0, 0, 0
+    if len(parts) >= 3:
+        h, m, s = int(parts[0]), int(parts[1]), int(parts[2])
+    elif len(parts) == 2:
+        m, s = int(parts[0]), int(parts[1])
+    elif len(parts) == 1:
+        m = int(parts[0])
+    return f"{h:02d}:{m:02d}:{s:02d}"
+
+
+def parse_step_text(text):
+    """'[種別] HH:MM:SS' 形式を解析してstep dictを返す。無効な場合はNone"""
+    m = re.match(r'^\[(.+)\]\s+(\d{1,2}:\d{2}:\d{2})$', text.strip())
+    if not m:
+        return None
+    type_label = m.group(1)
+    h, mi, s = map(int, m.group(2).split(':'))
+    if mi > 59 or s > 59:
+        return None
+    value_norm = f"{h:02d}:{mi:02d}:{s:02d}"
+    for lang_key in LANG:
+        if type_label == LANG[lang_key]["seq_type_duration"]:
+            return {"type": "duration", "value": value_norm}
+        if type_label == LANG[lang_key]["seq_type_time"]:
+            return {"type": "time", "value": value_norm}
+    return None
 
 
 # ============================================================
@@ -762,7 +804,6 @@ class TimerInputDialog(QDialog):
         # シーケンス名 + 保存ボタン
         h_name = QHBoxLayout()
         h_name.addWidget(QLabel(self.T["seq_name_label"]))
-        from PySide6.QtWidgets import QLineEdit
         self.seq_name_edit = QLineEdit()
         self.seq_name_edit.setMinimumWidth(200)
         self.seq_name_edit.setPlaceholderText(self.T["seq_name_placeholder"])
@@ -1047,10 +1088,7 @@ class TimerInputDialog(QDialog):
         self._refresh_seq_list()
 
     def _step_label(self, step):
-        if step["type"] == "duration":
-            return f"[{self.T['seq_type_duration']}] {step['value']}"
-        else:
-            return f"[{self.T['seq_type_time']}] {step['value']}"
+        return format_step_label(self.T, step)
 
     def _seq_add_duration(self):
         val = self.format_duration(self.cb_dur.currentText())
@@ -1137,40 +1175,11 @@ class TimerInputDialog(QDialog):
 
     def _step_input_add(self):
         """ステップ追加入力欄からステップを追加"""
-        text = self.step_input_edit.text().strip()
-        text = text.translate(str.maketrans('０１２３４５６７８９：', '0123456789:'))
-        parts = re.findall(r'\d+', text)
-        h, m, s = 0, 0, 0
-        if len(parts) >= 3:
-            h, m, s = int(parts[0]), int(parts[1]), int(parts[2])
-        elif len(parts) == 2:
-            m, s = int(parts[0]), int(parts[1])
-        elif len(parts) == 1:
-            m = int(parts[0])
-        val = f"{h:02d}:{m:02d}:{s:02d}"
+        val = normalize_step_input(self.step_input_edit.text())
         step_type = self.step_type_combo.currentData()
         self.p.current_seq_steps.append({"type": step_type, "value": val})
         self._refresh_seq_list()
         self.seq_list.setCurrentRow(len(self.p.current_seq_steps) - 1)
-
-    def _parse_step_text(self, text):
-        """'[種別] HH:MM:SS' 形式を解析してstep dictを返す。無効な場合はNone"""
-        m = re.match(r'^\[(.+)\]\s+(\d{1,2}:\d{2}:\d{2})$', text.strip())
-        if not m:
-            return None
-        type_label = m.group(1)
-        value = m.group(2)
-        parts = value.split(':')
-        h, mi, s = int(parts[0]), int(parts[1]), int(parts[2])
-        if mi > 59 or s > 59:
-            return None
-        value_norm = f"{h:02d}:{mi:02d}:{s:02d}"
-        for lang_key in LANG:
-            if type_label == LANG[lang_key]["seq_type_duration"]:
-                return {"type": "duration", "value": value_norm}
-            if type_label == LANG[lang_key]["seq_type_time"]:
-                return {"type": "time", "value": value_norm}
-        return None
 
     def _on_item_changed(self, item):
         """アイテムが編集されたときに形式を検証してstepsを更新"""
@@ -1180,7 +1189,7 @@ class TimerInputDialog(QDialog):
         if row < 0 or row >= len(self.p.current_seq_steps):
             return
         text = item.text()
-        result = self._parse_step_text(text)
+        result = parse_step_text(text)
         if result is None:
             item.setBackground(QColor("#5a1010"))
             lang = self.p.settings.get("language", "ja")
@@ -1234,15 +1243,18 @@ class TimerInputDialog(QDialog):
 
 
 class CurrentTimerDialog(QDialog):
-    """現在動作中のタイマーの内容（種類・値・シーケンス進行状況）を表示するダイアログ。
-    シーケンス実行中は、ステップ一覧から選択して「ここからシーケンス開始」で再開できる。"""
+    """現在動作中のタイマーの内容（種類・値・進行状況）を表示するダイアログ。
+    ステップの追加・編集ができ、ダブルクリック（またはボタン）でそのステップから開始する。
+    変更は実行中のタイマーにだけ反映し、保存済みシーケンスは書き換えない。
+    単発タイマーは1ステップの一覧として扱い、追加するとシーケンスになる。"""
     def __init__(self, parent):
         super().__init__(parent)
         self.p = parent
         lang = self.p.settings.get("language", "ja")
         self.T = LANG[lang]
         self.setWindowTitle(self.T["cur_timer_title"])
-        self.resize(360, 120)
+        self._shown_steps = None   # 一覧に反映済みのステップ内容
+        self._error_rows = set()   # 形式エラーのまま残っている行
 
         layout = QVBoxLayout(self)
 
@@ -1250,38 +1262,77 @@ class CurrentTimerDialog(QDialog):
         self.lbl_none.setStyleSheet("color: #aaa;")
         layout.addWidget(self.lbl_none)
 
-        self.h_type = QHBoxLayout()
-        self.h_type.addWidget(QLabel(self.T["cur_timer_type_label"]))
+        # 種類・値
+        self.info_widget = QWidget()
+        info = QVBoxLayout(self.info_widget); info.setContentsMargins(0, 0, 0, 0)
+        h_type = QHBoxLayout()
+        h_type.addWidget(QLabel(self.T["cur_timer_type_label"]))
         self.lbl_type_val = QLabel()
         self.lbl_type_val.setStyleSheet("font-weight: bold;")
-        self.h_type.addWidget(self.lbl_type_val)
-        self.h_type.addStretch()
-        layout.addLayout(self.h_type)
-
-        self.h_value = QHBoxLayout()
-        self.h_value.addWidget(QLabel(self.T["cur_timer_value_label"]))
+        h_type.addWidget(self.lbl_type_val); h_type.addStretch()
+        info.addLayout(h_type)
+        h_value = QHBoxLayout()
+        h_value.addWidget(QLabel(self.T["cur_timer_value_label"]))
         self.lbl_value_val = QLabel()
         self.lbl_value_val.setStyleSheet("font-weight: bold; font-size: 16px;")
-        self.h_value.addWidget(self.lbl_value_val)
-        self.h_value.addStretch()
-        layout.addLayout(self.h_value)
+        h_value.addWidget(self.lbl_value_val); h_value.addStretch()
+        info.addLayout(h_value)
+        layout.addWidget(self.info_widget)
 
+        # ステップ追加行（種別スイッチ＋入力欄＋追加ボタン）
+        self.add_widget = QWidget()
+        h_add = QHBoxLayout(self.add_widget); h_add.setContentsMargins(0, 0, 0, 0)
+        h_switch = QHBoxLayout(); h_switch.setSpacing(0)
+        self.type_group = QButtonGroup(self)
+        self.btn_type_dur = QPushButton(self.T["seq_type_duration"])
+        self.btn_type_time = QPushButton(self.T["seq_type_time"])
+        for btn in (self.btn_type_dur, self.btn_type_time):
+            btn.setCheckable(True)
+            btn.setAutoDefault(False)
+            btn.setStyleSheet(
+                "QPushButton { background-color: #333; color: #999; border: 1px solid #666; padding: 4px 12px; }"
+                "QPushButton:checked { background-color: #4a2a6a; color: white; font-weight: bold; }")
+            self.type_group.addButton(btn)
+            h_switch.addWidget(btn)
+        self.btn_type_dur.setChecked(True)
+        h_add.addLayout(h_switch)
+        self.step_input_edit = QLineEdit("00:00:00")
+        self.step_input_edit.setFixedWidth(100)
+        self.step_input_edit.returnPressed.connect(self._add_step)
+        h_add.addWidget(self.step_input_edit)
+        self.btn_step_add = QPushButton(self.T["btn_step_add"])
+        self.btn_step_add.setAutoDefault(False)
+        self.btn_step_add.clicked.connect(self._add_step)
+        h_add.addWidget(self.btn_step_add)
+        h_add.addStretch()
+        layout.addWidget(self.add_widget)
+
+        # ステップ一覧（ウィンドウを縦に伸ばすとここが伸びる）
         self.lbl_steps = QLabel(self.T["cur_timer_steps_label"])
         self.lbl_steps.setStyleSheet("color: #aaa; font-size: 10px;")
+        self.lbl_steps.setWordWrap(True)
         layout.addWidget(self.lbl_steps)
         self.seq_list = QListWidget()
-        self.seq_list.setFixedHeight(130)
-        layout.addWidget(self.seq_list)
+        self.seq_list.setMinimumHeight(130)
+        self.seq_list.setEditTriggers(QAbstractItemView.SelectedClicked | QAbstractItemView.EditKeyPressed)
+        self.seq_list.itemChanged.connect(self._on_item_changed)
+        self.seq_list.itemDoubleClicked.connect(lambda item: self._start_row(self.seq_list.row(item)))
+        layout.addWidget(self.seq_list, 1)
 
         self.btn_start_from = QPushButton(self.T["btn_seq_start_from"])
+        self.btn_start_from.setAutoDefault(False)
         self.btn_start_from.setStyleSheet("background-color: #665544; color: white; font-weight: bold;")
         self.btn_start_from.setEnabled(False)
-        self.btn_start_from.clicked.connect(self._start_from_here)
+        self.btn_start_from.clicked.connect(lambda: self._start_row(self.seq_list.currentRow()))
         layout.addWidget(self.btn_start_from)
         self.seq_list.currentRowChanged.connect(lambda row: self.btn_start_from.setEnabled(row >= 0))
 
-        layout.addStretch()
+        # タイマー停止中だけ表示する余白
+        self.filler = QWidget()
+        layout.addWidget(self.filler, 1)
+
         btn_close = QPushButton(self.T["btn_close"]); btn_close.clicked.connect(self.reject)
+        btn_close.setAutoDefault(False)
         layout.addWidget(btn_close)
 
         self._refresh()
@@ -1292,71 +1343,103 @@ class CurrentTimerDialog(QDialog):
         self.adjustSize()
         smart_move(self, self.p)
 
-    def _step_label(self, step):
-        if step["type"] == "duration":
-            return f"[{self.T['seq_type_duration']}] {step['value']}"
-        else:
-            return f"[{self.T['seq_type_time']}] {step['value']}"
-
     def _refresh(self):
-        running = self.p.running_timer_type is not None and (self.p.target_time is not None)
+        rtype = self.p.running_timer_type
+        running = rtype is not None and self.p.target_time is not None
         self.lbl_none.setVisible(not running)
-        for w in (self.h_type, self.h_value):
-            for i in range(w.count()):
-                item = w.itemAt(i).widget()
-                if item: item.setVisible(running)
-        self.lbl_steps.setVisible(running and self.p.running_timer_type == "sequence")
-        self.seq_list.setVisible(running and self.p.running_timer_type == "sequence")
-        self.btn_start_from.setVisible(running and self.p.running_timer_type == "sequence")
+        self.filler.setVisible(not running)
+        for w in (self.info_widget, self.add_widget, self.lbl_steps, self.seq_list, self.btn_start_from):
+            w.setVisible(running)
         if not running:
             return
 
-        rtype = self.p.running_timer_type
-        now = datetime.now().replace(microsecond=0)
+        steps = self.p.running_seq_steps or []
+        idx = self.p.running_seq_index or 0
+        finished = self.p.timer_finished
+        self.btn_step_add.setEnabled(not finished)
+        self.step_input_edit.setEnabled(not finished)
+
+        if rtype == "sequence":
+            self.lbl_type_val.setText(self.T["fav_prefix_seq"] + (self.p.running_seq_name or ""))
+        else:
+            self.lbl_type_val.setText(self.T["seq_type_time" if rtype == "time" else "seq_type_duration"])
 
         if rtype == "time":
-            self.lbl_type_val.setText(self.T["seq_type_time"])
-            self.lbl_value_val.setText(self.p.target_time.strftime("%H:%M:%S"))
+            value = self.p.target_time.strftime("%H:%M:%S")
+        elif finished:
+            value = self.T["cur_timer_finished"]
         elif rtype == "duration":
-            self.lbl_type_val.setText(self.T["seq_type_duration"])
-            if self.p.timer_finished:
-                self.lbl_value_val.setText(self.T["cur_timer_finished"])
-            else:
-                rem = max(0, int((self.p.target_time - now).total_seconds()))
-                h, rem = divmod(rem, 3600); m, s = divmod(rem, 60)
-                self.lbl_value_val.setText(f"{h:02d}:{m:02d}:{s:02d}")
-        elif rtype == "sequence":
-            steps = self.p.running_seq_steps or []
-            idx = self.p.running_seq_index if self.p.running_seq_index is not None else 0
-            total = len(steps)
-            self.lbl_type_val.setText(self.T["fav_prefix_seq"] + (self.p.running_seq_name or ""))
-            if self.p.timer_finished:
-                self.lbl_value_val.setText(self.T["cur_timer_finished"])
-            else:
-                progress = f"{self.T['cur_timer_step_label']} {idx + 1} / {total}"
-                if idx < total:
-                    progress += "  " + self._step_label(steps[idx])
-                self.lbl_value_val.setText(progress)
+            rem = max(0, int((self.p.target_time - datetime.now().replace(microsecond=0)).total_seconds()))
+            h, rem = divmod(rem, 3600); m, s = divmod(rem, 60)
+            value = f"{h:02d}:{m:02d}:{s:02d}"
+        else:
+            value = f"{self.T['cur_timer_step_label']} {idx + 1} / {len(steps)}"
+            if idx < len(steps):
+                value += "  " + format_step_label(self.T, steps[idx])
+        self.lbl_value_val.setText(value)
 
+        # 編集中に一覧へ触ると入力中の文字が消えるので、編集が終わるまで待つ
+        if self.seq_list.state() == QAbstractItemView.EditingState:
+            return
+        labels = [format_step_label(self.T, st) for st in steps]
+        self.seq_list.blockSignals(True)
+        # 中身が変わったときだけ作り直す（毎回作り直すとクリック編集・ダブルクリックが効かない）
+        if labels != self._shown_steps:
             cur_row = self.seq_list.currentRow()
-            self.seq_list.blockSignals(True)
             self.seq_list.clear()
-            for i, step in enumerate(steps):
-                item = QListWidgetItem(self._step_label(step))
-                if i == idx and not self.p.timer_finished:
-                    item.setBackground(QColor("#4a2a6a"))
+            self._error_rows.clear()
+            for label in labels:
+                item = QListWidgetItem(label)
+                item.setFlags(item.flags() | Qt.ItemIsEditable)
                 self.seq_list.addItem(item)
             if 0 <= cur_row < self.seq_list.count():
                 self.seq_list.setCurrentRow(cur_row)
-            self.seq_list.blockSignals(False)
-            self.btn_start_from.setEnabled(self.seq_list.currentRow() >= 0)
+            self._shown_steps = labels
+        for i in range(self.seq_list.count()):
+            if i in self._error_rows:
+                brush = QBrush(QColor("#5a1010"))
+            elif i == idx and not finished:
+                brush = QBrush(QColor("#4a2a6a"))
+            else:
+                brush = QBrush()
+            item = self.seq_list.item(i)
+            if item.background() != brush:
+                item.setBackground(brush)
+        self.seq_list.blockSignals(False)
+        self.btn_start_from.setEnabled(self.seq_list.currentRow() >= 0)
 
-    def _start_from_here(self):
-        row = self.seq_list.currentRow()
-        steps = self.p.running_seq_steps
-        if row < 0 or not steps or row >= len(steps):
+    def _add_step(self):
+        if self.p.timer_finished:
             return
-        self.p.start_sequence(steps, row, name=self.p.running_seq_name, confirm=False)
+        step_type = "duration" if self.btn_type_dur.isChecked() else "time"
+        self.p.add_running_step({"type": step_type, "value": normalize_step_input(self.step_input_edit.text())})
+        self._refresh()
+        self.seq_list.setCurrentRow(self.seq_list.count() - 1)
+
+    def _on_item_changed(self, item):
+        """編集内容を検証して実行中のタイマーへ反映する"""
+        row = self.seq_list.row(item)
+        steps = self.p.running_seq_steps
+        if not steps or row < 0 or row >= len(steps):
+            return
+        result = parse_step_text(item.text())
+        self.seq_list.blockSignals(True)
+        if result is None:
+            self._error_rows.add(row)
+            item.setToolTip(self.T["step_format_error"])
+            item.setBackground(QColor("#5a1010"))
+        else:
+            self._error_rows.discard(row)
+            item.setToolTip("")
+            item.setText(format_step_label(self.T, result))
+            self._shown_steps[row] = item.text()
+            self.p.edit_running_step(row, result)
+        self.seq_list.blockSignals(False)
+        # エディタを閉じる処理が終わってから表示を更新する
+        QTimer.singleShot(0, self._refresh)
+
+    def _start_row(self, row):
+        self.p.start_running_step(row)
         self._refresh()
 
 
@@ -1504,7 +1587,7 @@ class SettingsDialog(QDialog):
         layout.addSpacing(10)
         ver_frame = QFrame(); ver_frame.setFrameShape(QFrame.HLine); ver_frame.setFrameShadow(QFrame.Sunken)
         layout.addWidget(ver_frame)
-        lbl_ver = QLabel("SectorTimerClock v1.27")
+        lbl_ver = QLabel("SectorTimerClock v1.28")
         lbl_ver.setAlignment(Qt.AlignCenter)
         lbl_ver.setStyleSheet("color: #888; font-size: 11px;")
         layout.addWidget(lbl_ver)
@@ -1630,8 +1713,8 @@ class SectorTimerClockApp(QWidget):
         self.current_seq_steps = []  # ダイアログ編集用の現在のステップ一覧
         # 現在動作中のタイマーの情報（「現在のタイマー」表示用）
         self.running_timer_type = None   # "duration" / "time" / "sequence" / None
-        self.running_seq_steps = None    # type=="sequence"のときの全ステップ
-        self.running_seq_index = None    # type=="sequence"のときの現在ステップの添字
+        self.running_seq_steps = None    # 全ステップ（単発タイマーは1件だけ）
+        self.running_seq_index = None    # 現在ステップの添字
         self.running_seq_name = None     # 保存済み/お気に入りシーケンスから開始した場合の名前
         self.timer = QTimer(self); self.timer.timeout.connect(self.update); self.timer.start(50)
 
@@ -1725,10 +1808,19 @@ class SectorTimerClockApp(QWidget):
         return False
 
     def set_timer_direct(self, target, timer_type=None):
+        # 単発タイマーも1ステップとして保持する（確認ダイアログで時間が経つ前に算出）
+        if timer_type == "duration":
+            sec = max(0, math.ceil((target - datetime.now()).total_seconds()))
+            h, rest = divmod(sec, 3600); m, s = divmod(rest, 60)
+            value = f"{h:02d}:{m:02d}:{s:02d}"
+        else:
+            value = target.strftime("%H:%M:%S")
         if not self._confirm_interrupt_sequence(): return
         self.target_time = target; self.timer_finished = False; self.save_settings(); self.update()
         self.running_timer_type = timer_type
-        self.running_seq_steps = None; self.running_seq_index = None; self.running_seq_name = None
+        self.running_seq_steps = [{"type": timer_type, "value": value}] if timer_type else None
+        self.running_seq_index = 0 if timer_type else None
+        self.running_seq_name = None
 
     def reset_timer(self):
         self.target_time = None; self.timer_finished = False
@@ -1748,6 +1840,37 @@ class SectorTimerClockApp(QWidget):
         self.running_seq_name = name
         self.seq_remaining = [dict(s) for s in remaining[1:]]
         self._activate_step(remaining[0])
+
+    def _sync_seq_remaining(self):
+        """running_seq_stepsの変更を、これから実行する残りステップへ反映する"""
+        self.seq_remaining = [dict(s) for s in self.running_seq_steps[self.running_seq_index + 1:]]
+
+    def add_running_step(self, step):
+        """実行中のタイマーの末尾にステップを追加する（単発タイマーはシーケンスになる）"""
+        if self.running_timer_type is None or self.timer_finished: return
+        self.running_seq_steps.append(dict(step))
+        self.running_timer_type = "sequence"
+        self._sync_seq_remaining()
+
+    def edit_running_step(self, row, step):
+        """ステップを書き換える。実行中のステップなら新しい値で再スタートする"""
+        steps = self.running_seq_steps
+        if not steps or not 0 <= row < len(steps) or steps[row] == step: return
+        steps[row] = dict(step)
+        if self.running_timer_type != "sequence":
+            self.running_timer_type = step["type"]
+        self._sync_seq_remaining()
+        if row == self.running_seq_index:
+            self._activate_step(step)
+
+    def start_running_step(self, row):
+        """実行中タイマーの指定ステップから開始し直す（確認なし）"""
+        steps = self.running_seq_steps
+        if not steps or not 0 <= row < len(steps): return
+        if self.running_timer_type == "sequence":
+            self.start_sequence(steps, row, name=self.running_seq_name, confirm=False)
+        else:
+            self._activate_step(steps[row])
 
     def _activate_step(self, step):
         """ステップを実際のtarget_timeに変換してセット"""

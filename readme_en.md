@@ -2,7 +2,7 @@
 
 # SectorTimerClock User Manual
 
-**Version: 1.27**
+**Version: 1.28**
 
 ---
 
@@ -43,12 +43,16 @@ Right-clicking the clock opens a context menu.
 
 ## Current Timer
 
-Selecting "Current Timer" from the right-click menu opens a dialog showing the details of the currently running timer.
+Selecting "Current Timer" from the right-click menu opens a dialog where you can view and change the running timer.
 
-- Shows the type (Time / Duration / Sequence) and its value, updated in real time.
-- While a sequence is running, it also shows the sequence name, "Step N / total", the current step, and a list of all steps with the current one highlighted.
-- Selecting any step in the list and clicking "Start Sequence From Here" immediately resumes from that step with no confirmation prompt (the current progress is discarded).
-- If no timer is running, it shows "No timer is running".
+- Shows the type (Time / Duration / Sequence) and its value, updated in real time. For a sequence it also shows the sequence name and "Step N / total".
+- The step list shows all steps with the current one highlighted. A single timer is shown as one step.
+- Choose the type with the "Dur / Time" switch, enter a value, and click "Add Step" (or press Enter) to append a step. Adding a step to a single timer turns it into a sequence.
+- Click an already selected step to edit it. Changing the running step restarts it with the new value. Text that does not match `[type] HH:MM:SS` is shown in red and is not applied until corrected.
+- Double-click a step, or click "Start Sequence From Here", to start from that step with no confirmation prompt (the current progress is discarded).
+- Additions and edits apply only to the running timer; saved sequences are not changed.
+- Making the window taller enlarges the step list.
+- If no timer is running, it shows "No timer is running". Steps cannot be added while the finished timer is flashing.
 
 ---
 
@@ -248,5 +252,5 @@ Simply delete the folder you extracted the files to. No registry entries or file
 
 ---
 
-*SectorTimerClock V1.27*
+*SectorTimerClock V1.28*
 *https://github.com/adEGeD3Lf/SectorTimerClock/releases*
